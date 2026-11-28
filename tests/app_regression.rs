@@ -49,6 +49,7 @@ fn app_interactions() {
 }
 
 #[test]
+#[ignore = "hosted macOS runners lack the IOService-backed video acceleration this player scenario needs; re-enable when CI has a video-capable host"]
 fn inline_video_playback() {
     let _gui = GUI_TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let root = support::TestDirectory::new("player");
@@ -99,11 +100,13 @@ fn run_termination_scenario(flag: &str, tag: &str) {
 }
 
 #[test]
+#[ignore = "hosted macOS runners lack the IOService-backed video acceleration this trim scenario needs; re-enable when CI has a video-capable host"]
 fn termination_waits_for_trim_export() {
     run_termination_scenario("--termination-test", "termination");
 }
 
 #[test]
+#[ignore = "hosted macOS runners lack the IOService-backed video acceleration this trim scenario needs; re-enable when CI has a video-capable host"]
 fn sigterm_waits_for_trim_export() {
     run_termination_scenario("--termination-signal-test", "sigterm-termination");
 }
