@@ -46,13 +46,10 @@ Quick Look test already uses.
 
 ## Run
 
-The benchmark target currently cannot compile: `prepare_window` and other
-workloads in `src/bin/app/benchmarks.rs` still access fields moved from
-`AppState` into `Tab`. Repair those references before using these commands.
 The production app and benchmark are separate targets.
 
 The runner also requires `fd` and the external `perf-gate-ready` command.
-After repairing the harness, check workload completion with:
+Check workload completion with:
 
 ```sh
 sh scripts/bench.sh --test
