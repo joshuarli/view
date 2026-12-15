@@ -370,19 +370,7 @@ fn update_carousel_preview() {
     if item.kind == MediaKind::Directory {
         player::release();
         preview_image.setFrame(NSRect::new(NSPoint::ZERO, preview_bounds.size));
-        match view_core::list_browser(&item.path) {
-            Ok(items) => {
-                let count = items.len();
-                let size: u64 = items.iter().filter_map(|i| i.file_size).map(|s| s.max(0) as u64).sum();
-                let name = item.path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                let size_str = byte_count_string(size);
-                let detail = format!("{name}\n{count} items, {}", size_str);
-                preview_label.setStringValue(&NSString::from_str(&detail));
-            }
-            Err(error) => {
-                preview_label.setStringValue(&NSString::from_str(&format!("Unable to read folder\n{error}")));
-            }
-        }
+        preview_label.setStringValue(&NSString::from_str(&directory_preview_text(&item.path)));
         preview_label.setHidden(false);
         preview_image.setImageScaling(objc2_app_kit::NSImageScaling::ScaleProportionallyDown);
         let label_h = ((preview_bounds.size.height * 0.35).clamp(48.0, 140.0)).min(preview_bounds.size.height - 80.0).max(48.0);
@@ -413,6 +401,17 @@ fn update_carousel_preview() {
         }
     }
     preview.setNeedsDisplay(true);
+}
+
+fn directory_preview_text(path: &std::path::Path) -> String {
+    let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    match view_core::directory_summary(path) {
+        Ok(summary) => {
+            let items = if summary.items == 1 { "1 item".to_string() } else { format!("{} items", summary.items) };
+            format!("{name}\n{items}, {}", byte_count_string(summary.bytes))
+        }
+        Err(error) => format!("{name}\nUnable to read folder: {error}"),
+    }
 }
 
 fn resize_grid_document() {
@@ -599,6 +598,7 @@ fn reconcile_tab_after_mutation(tab: &mut Tab, select_after: &[PathBuf], moves: 
 }
 
 fn reconcile_after_mutation(changed: &[PathBuf], select_after: &[PathBuf]) {
+    forget_thumbnails(changed);
     {
         let state = unsafe { &mut *app_state() };
         for tab in state.tabs.iter_mut() {
@@ -1668,7 +1668,6 @@ fn remember_thumbnail(path: PathBuf, pixels: u32, file_size: Option<i64>, modifi
     }
 }
 
-#[cfg(feature = "benchmark")]
 fn forget_thumbnail(path: &std::path::Path) {
     let mut store = thumb_store();
     if let Some(entries) = store.images.remove(path) {
@@ -1677,6 +1676,14 @@ fn forget_thumbnail(path: &std::path::Path) {
         }
     }
     store.order.retain(|(old_path, _)| old_path != path);
+    drop(store);
+    thumb_pending().retain(|(pending, _, _, _)| pending != path);
+}
+
+fn forget_thumbnails(paths: &[std::path::PathBuf]) {
+    for path in paths {
+        forget_thumbnail(path);
+    }
 }
 
 #[cfg(feature = "benchmark")]

@@ -265,6 +265,54 @@ pub fn scan_recursive(root: &Path) -> Result<Vec<MediaItem>, ListingError> {
     Ok(out)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DirectorySummary {
+    /// Visible entries directly inside the directory.
+    pub items: usize,
+    /// Total length of every regular file in the subtree.
+    pub bytes: u64,
+}
+
+/// Counts direct visible entries and sums every regular file in the subtree.
+///
+/// # Errors
+///
+/// Returns the first directory or entry that cannot be read.
+pub fn directory_summary(root: &Path) -> Result<DirectorySummary, ListingError> {
+    let mut summary = DirectorySummary { items: 0, bytes: 0 };
+    let mut stack = Vec::new();
+    for entry in fs::read_dir(root).map_err(|e| ListingError::new(root, e))? {
+        let entry = entry.map_err(|e| ListingError::new(root, e))?;
+        let path = entry.path();
+        if is_symlink(&path) || is_hidden(&path) || is_package(&path) {
+            continue;
+        }
+        let metadata = entry.metadata().map_err(|e| ListingError::new(&path, e))?;
+        summary.items += 1;
+        if metadata.is_dir() {
+            stack.push(path);
+        } else if metadata.is_file() {
+            summary.bytes = summary.bytes.saturating_add(metadata.len());
+        }
+    }
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).map_err(|e| ListingError::new(&dir, e))? {
+            let entry = entry.map_err(|e| ListingError::new(&dir, e))?;
+            let path = entry.path();
+            if is_symlink(&path) || is_hidden(&path) || is_package(&path) {
+                continue;
+            }
+            let metadata = entry.metadata().map_err(|e| ListingError::new(&path, e))?;
+            if metadata.is_dir() {
+                stack.push(path);
+            } else if metadata.is_file() {
+                summary.bytes = summary.bytes.saturating_add(metadata.len());
+            }
+        }
+    }
+    Ok(summary)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CatalogError(pub PathBuf);
 
@@ -1476,6 +1524,21 @@ mod tests {
         assert_eq!(error.path, blocked);
         assert_eq!(error.kind, std::io::ErrorKind::PermissionDenied);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn directory_summary_accumulates_nested_file_sizes() {
+        let root = std::env::temp_dir().join(format!("view-summary-test-{}", std::process::id()));
+        let nested = root.join("nested");
+        let deeper = nested.join("deeper");
+        std::fs::create_dir_all(&deeper).unwrap();
+        std::fs::write(root.join("top.bin"), b"123").unwrap();
+        std::fs::write(nested.join("middle.bin"), b"12345").unwrap();
+        std::fs::write(deeper.join("bottom.bin"), b"1234567").unwrap();
+        std::fs::write(deeper.join(".hidden.bin"), b"ignored").unwrap();
+        let summary = directory_summary(&root).unwrap();
+        assert_eq!(summary, DirectorySummary { items: 2, bytes: 3 + 5 + 7 });
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -584,7 +584,90 @@ fn move_exclusive(from: &Path, to: &Path, flags: libc::c_uint) -> std::io::Resul
     }
 }
 
+fn rename_flags_unsupported(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(code) if code == libc::ENOTSUP || code == libc::EOPNOTSUPP)
+}
+
+fn publish_copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    match move_exclusive(from, to, libc::RENAME_EXCL) {
+        Ok(()) => Ok(()),
+        Err(error) if rename_flags_unsupported(&error) => publish_copy_without_rename_flags(from, to),
+        Err(error) => Err(error),
+    }
+}
+
+fn publish_copy_without_rename_flags(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(from, to) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Err(error),
+        Err(_) => copy_new(from, to)?,
+    }
+    let _ = std::fs::remove_file(from);
+    Ok(())
+}
+
+fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut source = std::fs::File::open(from)?;
+    let mut destination = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
+    let result = std::io::copy(&mut source, &mut destination).and_then(|_| destination.sync_all());
+    if result.is_err() {
+        let _ = std::fs::remove_file(to);
+    }
+    result
+}
+
+fn publish_replacement(output: &Path, source: &Path, temp_dir: &Path, preserve_temp: &mut bool) -> std::io::Result<()> {
+    match move_exclusive(output, source, libc::RENAME_SWAP) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(output);
+            Ok(())
+        }
+        Err(error) if rename_flags_unsupported(&error) => publish_replacement_without_swap(output, source, temp_dir, preserve_temp),
+        Err(error) => Err(error),
+    }
+}
+
+fn publish_replacement_without_swap(output: &Path, source: &Path, temp_dir: &Path, preserve_temp: &mut bool) -> std::io::Result<()> {
+    let backup = temp_dir.join("original");
+    match std::fs::hard_link(source, &backup) {
+        Ok(()) => match std::fs::rename(output, source) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&backup);
+                Ok(())
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(&backup);
+                Err(error)
+            }
+        },
+        Err(_) => {
+            std::fs::rename(source, &backup)?;
+            match std::fs::rename(output, source) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&backup);
+                    Ok(())
+                }
+                Err(error) => {
+                    if std::fs::rename(&backup, source).is_err() {
+                        *preserve_temp = true;
+                        return Err(std::io::Error::new(
+                            error.kind(),
+                            format!("{error}; the untrimmed original was kept at {}", backup.display()),
+                        ));
+                    }
+                    Err(error)
+                }
+            }
+        }
+    }
+}
+
 fn copy_source_metadata(source: &Path, output: &Path) -> std::io::Result<()> {
+    copy_source_metadata_with_flags(source, output, libc::COPYFILE_METADATA | libc::COPYFILE_NOFOLLOW)
+        .or_else(|_| copy_source_metadata_with_flags(source, output, libc::COPYFILE_STAT | libc::COPYFILE_NOFOLLOW))
+}
+
+fn copy_source_metadata_with_flags(source: &Path, output: &Path, flags: libc::copyfile_flags_t) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let source_c = std::ffi::CString::new(source.as_os_str().as_bytes()).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
     let output_c = std::ffi::CString::new(output.as_os_str().as_bytes()).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
@@ -593,7 +676,7 @@ fn copy_source_metadata(source: &Path, output: &Path) -> std::io::Result<()> {
             source_c.as_ptr(),
             output_c.as_ptr(),
             std::ptr::null_mut(),
-            libc::COPYFILE_METADATA | libc::COPYFILE_NOFOLLOW,
+            flags,
         )
     };
     if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
@@ -610,14 +693,15 @@ fn commit_export(token: u64) {
     };
     let extension = source.extension().and_then(|e| e.to_str()).unwrap_or("mov");
     let output = temp_dir.join(format!("output.{extension}"));
+    let mut preserve_temp = false;
     let result = match &target {
-        SaveTarget::Copy(destination) => move_exclusive(&output, destination, libc::RENAME_EXCL),
+        SaveTarget::Copy(destination) => publish_copy(&output, destination),
         SaveTarget::ReplaceOriginal => {
             let identity = operation().as_ref().unwrap().identity;
             copy_source_metadata(&source, &output)
                 .and_then(|()| {
                     if identity.matches(&source)? {
-                        move_exclusive(&output, &source, libc::RENAME_SWAP)
+                        publish_replacement(&output, &source, &temp_dir, &mut preserve_temp)
                     } else {
                         Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "The source file changed before replacement."))
                     }
@@ -625,11 +709,11 @@ fn commit_export(token: u64) {
         }
     };
     if let Err(error) = result {
+        if preserve_temp && let Some(op) = operation().as_mut() {
+            op.temp_dir = None;
+        }
         fail(&format!("Could not commit the trimmed file: {error}"));
         return;
-    }
-    if matches!(target, SaveTarget::ReplaceOriginal) {
-        let _ = std::fs::remove_file(&output);
     }
     let changed = match &target {
         SaveTarget::ReplaceOriginal => vec![source.clone()],
@@ -655,6 +739,95 @@ mod tests {
 
     fn fixture() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trim-source.mp4")
+    }
+
+    #[test]
+    fn copy_publication_refuses_an_existing_destination() {
+        let root = std::env::temp_dir().join(format!("view-trim-copy-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let source = root.join("source.mp4");
+        let destination = root.join("destination.mp4");
+        std::fs::write(&source, b"trimmed").unwrap();
+        std::fs::write(&destination, b"keep").unwrap();
+        assert!(publish_copy(&source, &destination).is_err(), "an existing destination is never replaced");
+        assert_eq!(std::fs::read(&destination).unwrap(), b"keep");
+        assert_eq!(std::fs::read(&source).unwrap(), b"trimmed");
+        let fresh = root.join("fresh.mp4");
+        publish_copy(&source, &fresh).unwrap();
+        assert!(!source.exists());
+        assert_eq!(std::fs::read(&fresh).unwrap(), b"trimmed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copy_publication_without_rename_flags_is_exclusive() {
+        let root = std::env::temp_dir().join(format!("view-trim-copy-fallback-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let source = root.join("source.mp4");
+        let destination = root.join("destination.mp4");
+        std::fs::write(&source, b"trimmed").unwrap();
+        std::fs::write(&destination, b"keep").unwrap();
+        assert!(publish_copy_without_rename_flags(&source, &destination).is_err(), "the fallback never replaces an existing destination");
+        assert_eq!(std::fs::read(&destination).unwrap(), b"keep");
+        assert_eq!(std::fs::read(&source).unwrap(), b"trimmed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copy_new_refuses_to_replace_and_copies_contents() {
+        let root = std::env::temp_dir().join(format!("view-trim-copy-new-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let source = root.join("source.mp4");
+        let destination = root.join("destination.mp4");
+        std::fs::write(&source, b"trimmed").unwrap();
+        std::fs::write(&destination, b"keep").unwrap();
+        assert!(copy_new(&source, &destination).is_err(), "an existing destination is never replaced");
+        assert_eq!(std::fs::read(&destination).unwrap(), b"keep");
+        let fresh = root.join("fresh.mp4");
+        copy_new(&source, &fresh).unwrap();
+        assert_eq!(std::fs::read(&fresh).unwrap(), b"trimmed");
+        assert_eq!(std::fs::read(&source).unwrap(), b"trimmed", "copying leaves the source in place");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn replacement_without_rename_swap_publishes_the_output() {
+        let root = std::env::temp_dir().join(format!("view-trim-replace-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let source = root.join("source.mp4");
+        let output = root.join("output.mp4");
+        let temp_dir = root.join("temp");
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        std::fs::write(&source, b"the original is longer").unwrap();
+        std::fs::write(&output, b"trimmed").unwrap();
+        let mut preserve_temp = false;
+        publish_replacement_without_swap(&output, &source, &temp_dir, &mut preserve_temp).unwrap();
+        assert_eq!(std::fs::read(&source).unwrap(), b"trimmed");
+        assert!(!output.exists());
+        assert!(!preserve_temp);
+        assert_eq!(std::fs::read_dir(&temp_dir).unwrap().count(), 0, "the backup copy is removed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn failed_replacement_without_rename_swap_keeps_the_source() {
+        let root = std::env::temp_dir().join(format!("view-trim-replace-failure-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let source = root.join("source.mp4");
+        let output = root.join("missing-output.mp4");
+        let temp_dir = root.join("temp");
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        std::fs::write(&source, b"the original").unwrap();
+        let mut preserve_temp = false;
+        assert!(publish_replacement_without_swap(&output, &source, &temp_dir, &mut preserve_temp).is_err());
+        assert_eq!(std::fs::read(&source).unwrap(), b"the original");
+        assert!(!preserve_temp);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
