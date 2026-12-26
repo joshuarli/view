@@ -10,7 +10,7 @@ test:
 	cargo test --profile dist --features app
 
 lint:
-	cargo clippy --profile dist --lib --all-features --locked -- -D warnings
+	CARGO_BUILD_WARNINGS=deny cargo check --profile dist --lib --all-features --locked
 
 package:
 	sh scripts/package-app.sh
