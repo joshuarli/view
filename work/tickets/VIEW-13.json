@@ -1,0 +1,20 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/view",
+    "id": "VIEW-13"
+  },
+  "title": "No version output to name the installed build",
+  "priority": "P3",
+  "state": "open",
+  "problem": "`view` has no `--version`, so nothing on the command line says which build is installed. Read in source; it runs only on macOS. Where: `src/bin/app.rs`; `tests/app_regression.rs`; https://github.com/joshuarli/usr/blob/728d4a2b/dotfiles/base/.agents/standards/design-cli.md#owned-tools.",
+  "recommendation": "Print the name, the version and the source revision embedded at build time for `--version`, and end it with the maintainer footer once when stdout is a terminal. Keep the redirected output one plain line. Test both on a PTY and redirected.",
+  "done_when": [
+    "A PTY test and a redirected test cover the version output, and the next release prints it."
+  ],
+  "scope": [
+    "src/bin/app.rs",
+    "tests/app_regression.rs"
+  ]
+}
