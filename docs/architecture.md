@@ -54,7 +54,7 @@ sh scripts/package-app.sh
 make install
 ```
 
-Packaging creates `View.app`, copies `Info.plist` and the executable, and applies an ad-hoc signature. `make install` copies that bundle to `/Applications`; override the destination with `INSTALL_DIR=...`. Launch the installed executable as `/Applications/View.app/Contents/MacOS/view [directory]`. Launched from a terminal, View detaches before the prompt returns; closing the window quits the app. The manually dispatched release workflow publishes an Apple Silicon executable ZIP and checksums.
+Packaging creates `View.app`, copies `Info.plist` and the executable, and applies an ad-hoc signature. `make install` copies that bundle to `/Applications`; override the destination with `INSTALL_DIR=...`. Launch the installed executable as `/Applications/View.app/Contents/MacOS/view [directory]`. Launched from a terminal, View detaches before the prompt returns; closing the window quits the app. The manually dispatched release workflow publishes `View.app.tar.xz` (the bundle as a single tar.xz root) and `SHA256SUMS`; `usr` installs that archive directly.
 
 ## Testing
 
