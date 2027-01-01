@@ -194,6 +194,77 @@ pub fn file_version_matches(path: &Path, file_size: Option<i64>, modification: O
     true
 }
 
+/// How one file-system event affects a catalog rooted at `root`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WatchRelevance {
+    /// No catalog under `root` can observe the change.
+    Irrelevant,
+    /// Only the entry at `path` itself may be stale (its bytes, size, or
+    /// modification time); the set of entries is unchanged.
+    ContentChanged,
+    /// The entry set under `root` may have changed (an entry was added,
+    /// removed, renamed, or the root itself changed).
+    Structural,
+}
+
+/// FSEventStream event flags that change the entry set of a directory.
+pub const WATCH_FLAG_ITEM_CREATED: u32 = 0x0000_0100;
+pub const WATCH_FLAG_ITEM_REMOVED: u32 = 0x0000_0200;
+pub const WATCH_FLAG_ITEM_RENAMED: u32 = 0x0000_0800;
+
+/// Whether a changed path can affect a catalog at `root` in `mode`, and if
+/// so whether it is a content-only or structural change.
+///
+/// `changed` is the path the event was reported for. With file-level
+/// events that is the file or directory that changed, not its parent. A
+/// change to the root itself, or an entry-set change (created, removed,
+/// renamed) to a direct child of a browser-mode root, or to anything
+/// inside a recursive root, is structural. A plain modification of an
+/// entry the listing already knows about is content-only.
+pub fn watch_relevance(root: &Path, mode: BrowserMode, changed: &Path, flags: u32) -> WatchRelevance {
+    if changed == root {
+        return WatchRelevance::Structural;
+    }
+    let entry_set_changed = flags & (WATCH_FLAG_ITEM_CREATED | WATCH_FLAG_ITEM_REMOVED | WATCH_FLAG_ITEM_RENAMED) != 0;
+    match mode {
+        BrowserMode::Browser => {
+            if changed.parent().is_some_and(|parent| parent == root) {
+                if entry_set_changed { WatchRelevance::Structural } else { WatchRelevance::ContentChanged }
+            } else {
+                WatchRelevance::Irrelevant
+            }
+        }
+        BrowserMode::Recursive => {
+            if changed.starts_with(root) {
+                if entry_set_changed { WatchRelevance::Structural } else { WatchRelevance::ContentChanged }
+            } else {
+                WatchRelevance::Irrelevant
+            }
+        }
+    }
+}
+
+/// Current version of a file as recorded on a `MediaItem`, or `None` when
+/// the path cannot be stat'ed.
+pub fn current_file_version(path: &Path) -> Option<(Option<i64>, Option<u64>)> {
+    let metadata = fs::metadata(path).ok()?;
+    let modification = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs());
+    Some((Some(metadata.len() as i64), modification))
+}
+
+/// Whether a recorded version is stale against the file's current version.
+/// An unrecorded version (both fields `None`) is always current.
+pub fn version_is_stale(path: &Path, file_size: Option<i64>, modification: Option<u64>) -> bool {
+    if file_size.is_none() && modification.is_none() {
+        return false;
+    }
+    !file_version_matches(path, file_size, modification)
+}
+
 pub fn list_browser(dir: &Path) -> Result<Vec<MediaItem>, ListingError> {
     let mut items = Vec::new();
     for entry in fs::read_dir(dir).map_err(|e| ListingError::new(dir, e))? {
@@ -333,6 +404,7 @@ pub struct Catalog {
 impl Catalog {
     pub fn new() -> Self { Self { entries: Vec::new(), selection: Vec::new(), focus: None } }
     pub fn items(&self) -> &[MediaItem] { &self.entries }
+    pub fn items_mut(&mut self) -> &mut [MediaItem] { &mut self.entries }
     pub fn selected(&self) -> Option<&Path> { self.focus.as_deref() }
     pub fn anchor(&self) -> Option<&Path> { self.selection.first().map(PathBuf::as_path) }
     pub fn selected_all(&self) -> &[PathBuf] { &self.selection }
@@ -1431,6 +1503,41 @@ impl FileIdentity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watch_relevance_scopes_by_browser_mode() {
+        let root = Path::new("/pics");
+        let child = root.join("sub");
+        let deep = child.join("deeper");
+        let outside = Path::new("/other");
+        const MODIFIED: u32 = 0x0000_1000;
+        assert_eq!(watch_relevance(root, BrowserMode::Browser, root, MODIFIED), WatchRelevance::Structural);
+        assert_eq!(watch_relevance(root, BrowserMode::Browser, &child, MODIFIED), WatchRelevance::ContentChanged, "a modification of a known entry is content-only");
+        assert_eq!(watch_relevance(root, BrowserMode::Browser, &child, WATCH_FLAG_ITEM_CREATED), WatchRelevance::Structural, "a new entry changes the listing");
+        assert_eq!(watch_relevance(root, BrowserMode::Browser, &child, WATCH_FLAG_ITEM_RENAMED), WatchRelevance::Structural);
+        assert_eq!(watch_relevance(root, BrowserMode::Browser, &deep, MODIFIED), WatchRelevance::Irrelevant, "browser mode only lists the root");
+        assert_eq!(watch_relevance(root, BrowserMode::Browser, outside, MODIFIED), WatchRelevance::Irrelevant);
+        assert_eq!(watch_relevance(root, BrowserMode::Recursive, root, MODIFIED), WatchRelevance::Structural);
+        assert_eq!(watch_relevance(root, BrowserMode::Recursive, &child, MODIFIED), WatchRelevance::ContentChanged);
+        assert_eq!(watch_relevance(root, BrowserMode::Recursive, &deep, MODIFIED), WatchRelevance::ContentChanged);
+        assert_eq!(watch_relevance(root, BrowserMode::Recursive, &deep, WATCH_FLAG_ITEM_CREATED), WatchRelevance::Structural);
+        assert_eq!(watch_relevance(root, BrowserMode::Recursive, outside, MODIFIED), WatchRelevance::Irrelevant);
+    }
+
+    #[test]
+    fn version_is_stale_tracks_file_version() {
+        let dir = std::env::temp_dir().join(format!("view-stale-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("clip.mp4");
+        std::fs::write(&path, b"first").unwrap();
+        let (size, modification) = current_file_version(&path).unwrap();
+        assert!(!version_is_stale(&path, size, modification));
+        assert!(!version_is_stale(&path, None, None), "an unrecorded version is current");
+        std::fs::write(&path, b"second version is longer").unwrap();
+        assert!(version_is_stale(&path, size, modification), "a rewritten file is stale");
+        assert!(version_is_stale(&dir.join("missing.png"), size, modification), "a missing file is stale");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn file_version_matches_rejects_stale_and_missing_files() {

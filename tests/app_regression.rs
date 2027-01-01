@@ -49,6 +49,28 @@ fn app_interactions() {
 }
 
 #[test]
+fn external_changes_refresh_without_navigation() {
+    let _gui = GUI_TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let root = support::TestDirectory::new("watcher");
+    let png = include_bytes!("fixtures/orientation.png");
+    std::fs::write(root.join("a.png"), png).unwrap();
+    std::fs::write(root.join("b.png"), png).unwrap();
+    let stderr_path = root.join(".stderr");
+    let stderr = std::fs::File::create(&stderr_path).unwrap();
+    let mut child = TestProcess(std::process::Command::new(env!("CARGO_BIN_EXE_app"))
+        .arg("--watcher-test").arg(&*root)
+        .stdout(std::process::Stdio::null()).stderr(stderr).spawn().unwrap());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    let status = loop {
+        if let Some(status) = child.0.try_wait().unwrap() { break status; }
+        assert!(std::time::Instant::now() < deadline, "watcher test timed out");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let stderr = std::fs::read_to_string(stderr_path).unwrap();
+    assert!(status.success(), "watcher test failed: {stderr}");
+}
+
+#[test]
 #[ignore = "hosted macOS runners lack the IOService-backed video acceleration this player scenario needs; re-enable when CI has a video-capable host"]
 fn inline_video_playback() {
     let _gui = GUI_TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
