@@ -4,6 +4,8 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+External file changes refresh the current view without navigation: a single FSEvents stream over all tab roots (file-level events, `IgnoreSelf`, 0.2 s latency) classifies each batch by tab root and event flag. Content-only modifications refresh the stale entry's version, evict its thumbnails, and repaint; structural changes (add/remove/rename, root change, dropped events) reload only the affected tabs, preserving selection by path. Batches arriving during a trim operation defer and replay as a full rescan on finish. Verified by `cargo test --lib` (new `watch_relevance`/`version_is_stale` tests) and `external_changes_refresh_without_navigation` in `tests/app_regression.rs` (`--watcher-test`).
+
 Native inline video trimming is complete and verified on macOS (2026-11-25). `T` or Trim Video… enters Apple's native trim UI for one ready local `.mp4`, `.m4v`, or `.mov` in the carousel. Trim offers a separately named copy or an explicit replace; cancel, a full-range selection, unsupported media, and any failure leave the original untouched. Passthrough export is validated before publication.
 
 Verified: core, binary, app-interaction, UI-parity, and full `dist` suites; a native player regression covering `T`, cancel, native handle drag, Trim, replace confirmation, export, and player reload; `make lint`; `dist` build and packaging. A 1–4 second export of the checked-in H.264 fixture took 25 ms, produced 12,788 bytes, and reported exactly 1800/600 seconds at 640×360 with one video track.

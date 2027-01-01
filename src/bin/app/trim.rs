@@ -133,6 +133,9 @@ fn finish() {
     player::set_trim_focus(false);
     restore_grid_focus();
     super::approve_deferred_termination();
+    if super::watcher::take_deferred() {
+        super::refresh_all_tabs_for_external_change();
+    }
 }
 
 fn restore_grid_focus() {

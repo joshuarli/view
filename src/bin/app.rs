@@ -35,6 +35,8 @@ use view_core::{
 mod player;
 #[path = "app/trim.rs"]
 mod trim;
+#[path = "app/watcher.rs"]
+mod watcher;
 
 const CELL_W: f64 = 160.0;
 const CELL_H: f64 = 180.0;
@@ -627,6 +629,144 @@ fn relocate_tab_paths(moves: &[PlannedMove]) {
     }
 }
 
+/// Reload one tab's listing from disk, preserving the selection by path
+/// and falling back to the first entry when nothing survives. A failed
+/// listing marks the tab unavailable instead of keeping a stale catalog.
+fn reload_tab_listing(tab: &mut Tab) {
+    match load_listing(&tab.root, tab.mode, tab.media_filter) {
+        Ok(items) => {
+            let previous_selection: Vec<std::path::PathBuf> = tab.catalog.selected_all().to_vec();
+            let focus = tab.catalog.selected().map(|path| path.to_path_buf());
+            let mut catalog = Catalog::new();
+            catalog.append(items);
+            let present: std::collections::HashSet<&std::path::PathBuf> =
+                catalog.items().iter().map(|item| &item.path).collect();
+            let selection: Vec<std::path::PathBuf> = previous_selection
+                .into_iter()
+                .filter(|path| present.contains(path))
+                .collect();
+            if !selection.is_empty() {
+                catalog.restore_selection(&selection, focus.as_deref());
+            } else if let Some(first) = catalog.items().first().map(|item| item.path.clone()) {
+                catalog.restore_selection(&[first.clone()], Some(first.as_path()));
+            } else {
+                catalog.restore_selection(&[], None);
+            }
+            tab.catalog = catalog;
+            tab.unavailable = None;
+        }
+        Err(error) => {
+            tab.unavailable = Some(format!("Unable to read {}: {error}", tab.root.display()));
+        }
+    }
+}
+
+/// Refresh tabs after external file changes reported by the watcher.
+///
+/// Events carry the changed path and its FSEvents flags. Each tab is
+/// classified independently: a tab whose root is untouched is not rebuilt
+/// at all. A content-only change (a modification of an entry the listing
+/// already knows) refreshes only that entry's recorded version and its
+/// thumbnails, then repaints; a structural change reloads the tab's
+/// listing, preserving selection by path and leaving the tab unavailable
+/// when its root is gone.
+fn refresh_tabs_for_external_change(events: &[(std::path::PathBuf, u32)]) {
+    if events.is_empty() {
+        return;
+    }
+    let mut stale: Vec<std::path::PathBuf> = Vec::new();
+    let mut structural_tabs: Vec<usize> = Vec::new();
+    {
+        let state = unsafe { &mut *app_state() };
+        for (index, tab) in state.tabs.iter_mut().enumerate() {
+            let mut structural = false;
+            let mut content_changed = false;
+            let canonical_root = std::fs::canonicalize(&tab.root).unwrap_or_else(|_| tab.root.clone());
+            for (path, flags) in events {
+                // FSEvents reports canonicalized paths; rebase them onto
+                // the tab's literal root so classification agrees.
+                let rebased = if tab.root != canonical_root {
+                    path.strip_prefix(&canonical_root)
+                        .map(|suffix| tab.root.join(suffix))
+                        .unwrap_or_else(|_| path.clone())
+                } else {
+                    path.clone()
+                };
+                match view_core::watch_relevance(&tab.root, tab.mode, &rebased, *flags) {
+                    view_core::WatchRelevance::Irrelevant => {}
+                    view_core::WatchRelevance::ContentChanged => content_changed = true,
+                    view_core::WatchRelevance::Structural => structural = true,
+                }
+            }
+            if structural {
+                structural_tabs.push(index);
+            } else if content_changed {
+                // Re-stat every non-directory entry: only a version that
+                // actually moved needs a thumbnail eviction and repaint.
+                for item in tab.catalog.items().iter() {
+                    if item.kind != MediaKind::Directory
+                        && view_core::version_is_stale(&item.path, item.file_size, item.modification)
+                    {
+                        stale.push(item.path.clone());
+                    }
+                }
+            }
+        }
+    }
+    if !structural_tabs.is_empty() {
+        {
+            let state = unsafe { &mut *app_state() };
+            for index in structural_tabs {
+                reload_tab_listing(&mut state.tabs[index]);
+            }
+        }
+        // A structural event can carry a changed path that was not part
+        // of any listing; evict thumbnails for every event path so a
+        // same-path replacement never serves a stale version.
+        let mut changed: Vec<std::path::PathBuf> = events.iter().map(|(path, _)| path.clone()).collect();
+        changed.sort();
+        changed.dedup();
+        forget_thumbnails(&changed);
+        resize_grid_document();
+        update_carousel_preview();
+        refresh_tab_bar();
+        return;
+    }
+    if !stale.is_empty() {
+        forget_thumbnails(&stale);
+        {
+            let state = unsafe { &mut *app_state() };
+            let tab = state.tab_mut();
+            for path in &stale {
+                if let Some(item) = tab.catalog.items_mut().iter_mut().find(|item| &item.path == path) {
+                    if let Some((file_size, modification)) = view_core::current_file_version(&item.path) {
+                        item.file_size = file_size;
+                        item.modification = modification;
+                    }
+                }
+            }
+        }
+        if let Some(refs) = window_refs().as_ref() {
+            unsafe { &*refs.grid }.setNeedsDisplay(true);
+        }
+        update_carousel_preview();
+    }
+}
+
+/// Full rescan of every tab, used after a dropped-event batch or a root
+/// rename, where per-directory events cannot be trusted to be complete.
+pub(crate) fn refresh_all_tabs_for_external_change() {
+    {
+        let state = unsafe { &mut *app_state() };
+        for tab in state.tabs.iter_mut() {
+            reload_tab_listing(tab);
+        }
+    }
+    resize_grid_document();
+    update_carousel_preview();
+    refresh_tab_bar();
+}
+
 fn relocate_state_paths(moves: &[PlannedMove]) {
     {
         let state = unsafe { &mut *app_state() };
@@ -1121,6 +1261,7 @@ fn after_navigation(center: bool) {
         grid.setNeedsDisplay(true);
     }
     refresh_tab_bar();
+    watcher::sync();
 }
 
 fn activate_tab(index: usize) {
@@ -3012,6 +3153,9 @@ define_class!(
             if *TERMINATION_TEST.get_or_init(|| false) {
                 start_termination_test();
             }
+            if *WATCHER_TEST.get_or_init(|| false) {
+                start_watcher_test();
+            }
             if !*REGRESSION_TEST.get_or_init(|| false) && !*BENCHMARK_STARTUP.get_or_init(|| false) && !*BENCHMARK_MEMORY.get_or_init(|| false) && !benchmark_mode() {
                 window.setFrameAutosaveName(&NSString::from_str("ViewWindow"));
             }
@@ -3936,6 +4080,83 @@ fn start_player_test() {
     unsafe { objc2_foundation::NSRunLoop::mainRunLoop().addTimer_forMode(&timer, objc2_foundation::NSRunLoopCommonModes) };
 }
 
+static WATCHER_TEST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+static WATCHER_TEST_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+static WATCHER_TEST_STEP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static WATCHER_TEST_STEP_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+fn watcher_step_at() -> bool {
+    *WATCHER_TEST_STEP_AT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(std::time::Instant::now());
+    true
+}
+
+fn watcher_step_elapsed() -> std::time::Duration {
+    WATCHER_TEST_STEP_AT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).map(|at| at.elapsed()).unwrap_or(std::time::Duration::ZERO)
+}
+
+fn start_watcher_test() {
+    WATCHER_TEST_START.set(std::time::Instant::now()).ok();
+    let block = block2::RcBlock::new(move |_timer: core::ptr::NonNull<objc2_foundation::NSTimer>| { run_watcher_test(); });
+    // SAFETY: the block is copied by NSTimer and this runs on the main thread.
+    let timer = unsafe { objc2_foundation::NSTimer::timerWithTimeInterval_repeats_block(0.05, true, &block) };
+    // SAFETY: the main run loop retains the timer and common modes are valid main-thread modes.
+    unsafe { objc2_foundation::NSRunLoop::mainRunLoop().addTimer_forMode(&timer, objc2_foundation::NSRunLoopCommonModes) };
+}
+
+/// Write `bytes` to `path` from a child process: the watcher uses
+/// `kFSEventStreamCreateFlagIgnoreSelf`, so writes made by this process
+/// itself are correctly suppressed and would never exercise the path.
+fn external_write(path: &std::path::Path, bytes: &[u8]) {
+    let staging = std::env::temp_dir().join(format!("view-watcher-stage-{}", std::process::id()));
+    std::fs::write(&staging, bytes).unwrap();
+    let status = std::process::Command::new("cp").arg(&staging).arg(path).status().unwrap();
+    assert!(status.success(), "external write of {} failed", path.display());
+    let _ = std::fs::remove_file(&staging);
+}
+
+fn run_watcher_test() {
+    let started = WATCHER_TEST_START.get().copied().unwrap_or_else(std::time::Instant::now);
+    match WATCHER_TEST_STEP.load(Ordering::SeqCst) {
+        0 => {
+            let root = unsafe { (*app_state()).tab().root.clone() };
+            assert_eq!(unsafe { (*app_state()).items().len() }, 2, "watcher corpus starts with two images");
+            external_write(&root.join("added.png"), include_bytes!("../../tests/fixtures/orientation.png"));
+            WATCHER_TEST_STEP.store(1, Ordering::SeqCst);
+            watcher_step_at();
+        }
+        1 => {
+            if unsafe { (*app_state()).items().iter().any(|item| item.path.ends_with("added.png")) } {
+                let root = unsafe { (*app_state()).tab().root.clone() };
+                external_write(&root.join("b.png"), b"replacement bytes");
+                WATCHER_TEST_STEP.store(2, Ordering::SeqCst);
+                watcher_step_at();
+            } else if watcher_step_elapsed() > std::time::Duration::from_secs(10) {
+                panic!("external file add did not appear in the listing");
+            }
+        }
+        2 => {
+            if unsafe { (*app_state()).items().iter().any(|item| item.path.ends_with("b.png") && item.file_size == Some(17)) } {
+                let root = unsafe { (*app_state()).tab().root.clone() };
+                external_write(&root.parent().unwrap().join("outside.png"), include_bytes!("../../tests/fixtures/orientation.png"));
+                WATCHER_TEST_STEP.store(3, Ordering::SeqCst);
+                watcher_step_at();
+            } else if watcher_step_elapsed() > std::time::Duration::from_secs(10) {
+                panic!("external rewrite did not update the recorded file size");
+            }
+        }
+        3 => {
+            if watcher_step_elapsed() < std::time::Duration::from_secs(1) {
+                return;
+            }
+            assert!(!unsafe { (*app_state()).items().iter().any(|item| item.path.ends_with("outside.png")) }, "a change outside the root does not enter the listing");
+            eprintln!("watcher test: PASS");
+            std::process::exit(0);
+        }
+        _ => {}
+    }
+    let _ = started;
+}
+
 fn start_termination_test() {
     TERMINATION_TEST_START.set(std::time::Instant::now()).ok();
     let block = block2::RcBlock::new(move |_timer: core::ptr::NonNull<objc2_foundation::NSTimer>| { run_termination_test(); });
@@ -4348,6 +4569,7 @@ fn main() {
         println!("Usage: view [--recursive] [--] [DIRECTORY]\nBrowse images and videos in a directory.\nMaintained by Joshua Li: https://github.com/joshuarli/view");
         return;
     }
+    let watcher_test = args.iter().any(|a| a == "--watcher-test");
     let self_test = args.iter().any(|a| a == "--self-test");
     let benchmark_memory = args.iter().any(|a| a == "--benchmark-memory");
     let benchmark_startup = args.iter().any(|a| a == "--benchmark-startup");
@@ -4356,7 +4578,7 @@ fn main() {
     let player_test = args.iter().any(|a| a == "--player-test");
     let termination_test = args.iter().any(|a| a == "--termination-test");
     let termination_signal_test = args.iter().any(|a| a == "--termination-signal-test");
-    let args: Vec<String> = args.into_iter().filter(|a| a != "--self-test" && a != "--debug-enter" && a != "--regression-test" && a != "--benchmark-startup" && a != "--benchmark-memory" && a != "--player-test" && a != "--termination-test" && a != "--termination-signal-test").collect();
+    let args: Vec<String> = args.into_iter().filter(|a| a != "--self-test" && a != "--debug-enter" && a != "--regression-test" && a != "--benchmark-startup" && a != "--benchmark-memory" && a != "--player-test" && a != "--termination-test" && a != "--termination-signal-test" && a != "--watcher-test").collect();
     SELF_TEST.set(self_test).ok();
     DEBUG_ENTER.set(debug_enter).ok();
     REGRESSION_TEST.set(regression_test).ok();
@@ -4365,12 +4587,13 @@ fn main() {
     PLAYER_TEST.set(player_test).ok();
     TERMINATION_TEST.set(termination_test || termination_signal_test).ok();
     TERMINATION_SIGNAL_TEST.set(termination_signal_test).ok();
+    WATCHER_TEST.set(watcher_test).ok();
     let current = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     let (root, mode) = match view_core::resolve_launch(&args, &current.display().to_string()) {
         Ok(v) => v,
         Err(e) => { eprintln!("view: {e}"); std::process::exit(1); }
     };
-    let internal_run = self_test || debug_enter || regression_test || benchmark_startup || benchmark_memory || player_test || termination_test || termination_signal_test;
+    let internal_run = self_test || debug_enter || regression_test || benchmark_startup || benchmark_memory || player_test || termination_test || termination_signal_test || watcher_test;
     INTERNAL_RUN.store(internal_run, std::sync::atomic::Ordering::Relaxed);
     if !internal_run && launched_from_terminal() {
         detach_from_terminal(&args);
@@ -4421,6 +4644,7 @@ fn main() {
     app.setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Regular);
     let delegate: Retained<AppDelegate> = unsafe { objc2::msg_send![AppDelegate::class(), new] };
     app.setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*delegate)));
+    watcher::sync();
     app.run();
 }
 
