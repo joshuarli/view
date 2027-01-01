@@ -1,0 +1,7 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText'
+current-version: 910.0
+compatibility-version: 1.0
+...

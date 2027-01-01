@@ -1,0 +1,14 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation'
+current-version: 2.0
+compatibility-version: 1.0
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ '_AVAssetExportPresetPassthrough',
+               '_AVFileTypeAppleM4V',
+               '_AVFileTypeMPEG4',
+               '_AVFileTypeQuickTimeMovie',
+               '_AVLayerVideoGravityResizeAspect' ]
+...

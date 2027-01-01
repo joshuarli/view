@@ -1,0 +1,23 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics'
+current-version: 2050.1.6
+compatibility-version: 64.0
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ '_CGBitmapContextCreate',
+               '_CGColorSpaceCreateDeviceRGB',
+               '_CGColorSpaceRelease',
+               '_CGContextDrawImage',
+               '_CGContextFillRect',
+               '_CGContextRelease',
+               '_CGContextSetRGBFillColor',
+               '_CGContextSynchronize',
+               '_CGDataProviderCreateWithData',
+               '_CGDataProviderRelease',
+               '_CGImageCreate',
+               '_CGImageGetHeight',
+               '_CGImageGetWidth',
+               '_CGImageRelease' ]
+...

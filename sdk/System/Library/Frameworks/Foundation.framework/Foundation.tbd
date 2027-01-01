@@ -1,0 +1,44 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation'
+current-version: 5027.1.8
+compatibility-version: 300.0
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ '_NSClassFromString',
+               '_NSContainsRect',
+               '_NSDecrementExtraRefCountWasZero',
+               '_NSEdgeInsetsEqual',
+               '_NSEqualPoints',
+               '_NSEqualRects',
+               '_NSEqualSizes',
+               '_NSGetUncaughtExceptionHandler',
+               '_NSInsetRect',
+               '_NSIntegralRect',
+               '_NSIntegralRectWithOptions',
+               '_NSIntersectionRange',
+               '_NSIntersectionRect',
+               '_NSIntersectsRect',
+               '_NSIsEmptyRect',
+               '_NSLocalizedDescriptionKey',
+               '_NSMouseInRect',
+               '_NSOffsetRect',
+               '_NSPointFromString',
+               '_NSPointInRect',
+               '_NSProtocolFromString',
+               '_NSRangeFromString',
+               '_NSRectFromString',
+               '_NSSelectorFromString',
+               '_NSSizeFromString',
+               '_NSStringFromClass',
+               '_NSStringFromPoint',
+               '_NSStringFromProtocol',
+               '_NSStringFromRange',
+               '_NSStringFromRect',
+               '_NSStringFromSelector',
+               '_NSStringFromSize',
+               '_NSUnionRange',
+               '_NSUnionRect',
+               '_NXReadNSObjectFromCoder' ]
+...

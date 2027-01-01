@@ -48,6 +48,8 @@ AppKit provides native window, menu, focus, drag, Quick Look, and playback contr
 
 Build with the nightly pinned in `rust-toolchain.toml`. The `app` feature selects the native host. The `dist` profile enables fat LTO and retains debug information.
 
+The build needs neither Xcode nor the Command Line Tools. `.cargo/config.toml` links with the `rust-lld` in the Rust toolchain against `sdk/`, whose stubs name the system libraries and list the symbols owned programs import. A symbol or library they lack fails at link time: add it with Buildlib's [`darwin-sdk` command](https://github.com/laputa-systems/buildlib/blob/main/docs/darwin-sdk.md), which writes these files, and do not edit them by hand. The configuration also records the macOS 27.2 SDK version, which AppKit reads to choose its behavior.
+
 ```sh
 cargo build --profile dist --bin app --features app --locked
 ./target/dist/app ~/Pictures

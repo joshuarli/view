@@ -1,0 +1,7 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore'
+current-version: 1223.10.17
+compatibility-version: 1.2
+...

@@ -1,0 +1,7 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/Quartz.framework/Versions/A/Quartz'
+current-version: 0.0
+compatibility-version: 1.0
+...
