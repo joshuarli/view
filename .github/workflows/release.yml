@@ -79,11 +79,7 @@ jobs:
         run: cargo test --profile dist --locked
 
       - name: Package application bundle
-        run: |
-          sh scripts/package-app.sh
-          mkdir -p out
-          COPYFILE_DISABLE=1 tar -cJf out/View.app.tar.xz -C . View.app
-          test "$(tar -tJf out/View.app.tar.xz)" = View.app
+        run: sh bootstrap/xsh-run aarch64-apple-darwin bootstrap/xsh-runtime.lock scripts/ci/package-release.xsh
 
       - uses: actions/upload-artifact@v7.0.2
         with:
@@ -129,13 +125,7 @@ jobs:
           merge-multiple: true
 
       - name: Package release artifacts
-        run: |
-          test -f dist/View.app.tar.xz
-          test "$(find dist -maxdepth 1 -type f | wc -l | tr -d '[:space:]')" -eq 1
-          test "$(tar -tJf dist/View.app.tar.xz)" = View.app
-          cd dist
-          sha256sum View.app.tar.xz > SHA256SUMS
-          sha256sum -c SHA256SUMS
+        run: sh bootstrap/xsh-run aarch64-apple-darwin bootstrap/xsh-runtime.lock scripts/ci/check-release-artifact.xsh
 
       - name: Create release tag at triggering SHA
         env:
