@@ -1,0 +1,7 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData'
+current-version: 1634.0
+compatibility-version: 1.0
+...

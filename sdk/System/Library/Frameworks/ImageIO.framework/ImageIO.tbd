@@ -1,0 +1,16 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO'
+current-version: 1.0
+compatibility-version: 1.0
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ '_CGImageDestinationAddImage',
+               '_CGImageDestinationCreateWithURL',
+               '_CGImageDestinationFinalize',
+               '_CGImageSourceCreateImageAtIndex',
+               '_CGImageSourceCreateThumbnailAtIndex',
+               '_CGImageSourceCreateWithURL',
+               '_kCGImageDestinationLossyCompressionQuality' ]
+...

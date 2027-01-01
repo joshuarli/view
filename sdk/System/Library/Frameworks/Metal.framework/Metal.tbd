@@ -1,0 +1,7 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/Metal.framework/Versions/A/Metal'
+current-version: 383.1
+compatibility-version: 1.0
+...

@@ -1,0 +1,7 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/PDFKit.framework/Versions/A/PDFKit'
+current-version: 1537.1.4
+compatibility-version: 1.0
+...

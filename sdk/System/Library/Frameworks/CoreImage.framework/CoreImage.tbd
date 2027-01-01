@@ -1,0 +1,7 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/CoreImage.framework/Versions/A/CoreImage'
+current-version: 7.0
+compatibility-version: 1.0.1
+...

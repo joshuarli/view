@@ -1,0 +1,7 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo'
+current-version: 776.2
+compatibility-version: 1.2
+...

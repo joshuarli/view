@@ -3,3 +3,17 @@ replace-with = "stuff"
 
 [source.stuff]
 registry = "sparse+https://crates.17166969.xyz/current/crates-io/"
+
+# A wrapper such as kache may add linker options in clang's spelling, which lld rejects.
+[build]
+rustc-wrapper = ""
+
+# Links with the lld that ships with Rust, against stubs of the system symbols that owned
+# programs import, so a build needs neither Xcode nor the command line tools. Buildlib's
+# scripts/darwin_sdk.xsh writes sdk/; see docs/architecture.md.
+[target.aarch64-apple-darwin]
+linker = "rust-lld"
+rustflags = ["-Clinker-flavor=ld64.lld", "-Clink-args=-platform_version macos 27.0 27.2"]
+
+[env]
+SDKROOT = { value = "sdk", relative = true, force = true }
