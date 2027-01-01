@@ -78,17 +78,13 @@ jobs:
       - name: Test
         run: cargo test --profile dist --locked
 
-      - name: Package binary
-        run: |
-          mkdir -p stage out
-          install -m 755 target/dist/app stage/view-aarch64-apple-darwin
-          COPYFILE_DISABLE=1 tar -cJf out/view-aarch64-apple-darwin.tar.xz -C stage view-aarch64-apple-darwin
-          test "$(tar -tJf out/view-aarch64-apple-darwin.tar.xz)" = view-aarch64-apple-darwin
+      - name: Package application bundle
+        run: sh bootstrap/xsh-run aarch64-apple-darwin bootstrap/xsh-runtime.lock scripts/ci/package-release.xsh
 
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: view-aarch64-apple-darwin
-          path: out/view-aarch64-apple-darwin.tar.xz
+          name: View.app
+          path: out/View.app.tar.xz
           if-no-files-found: error
 
   release:
@@ -129,13 +125,7 @@ jobs:
           merge-multiple: true
 
       - name: Package release artifacts
-        run: |
-          test -f dist/view-aarch64-apple-darwin.tar.xz
-          test "$(find dist -maxdepth 1 -type f | wc -l | tr -d '[:space:]')" -eq 1
-          test "$(tar -tJf dist/view-aarch64-apple-darwin.tar.xz)" = view-aarch64-apple-darwin
-          cd dist
-          sha256sum view-aarch64-apple-darwin.tar.xz > SHA256SUMS
-          sha256sum -c SHA256SUMS
+        run: sh bootstrap/xsh-run aarch64-apple-darwin bootstrap/xsh-runtime.lock scripts/ci/check-release-artifact.xsh
 
       - name: Create release tag at triggering SHA
         env:
@@ -178,4 +168,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: release-${{ github.sha }}
-        run: gh release create "$RELEASE_TAG" dist/view-aarch64-apple-darwin.tar.xz dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --prerelease --notes-file "$RUNNER_TEMP/release-notes.md" --verify-tag --title "$RELEASE_TAG"
+        run: gh release create "$RELEASE_TAG" dist/View.app.tar.xz dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --prerelease --notes-file "$RUNNER_TEMP/release-notes.md" --verify-tag --title "$RELEASE_TAG"
