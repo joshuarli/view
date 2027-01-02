@@ -4,4 +4,43 @@ targets: [ arm64-macos ]
 install-name: '/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText'
 current-version: 910.0
 compatibility-version: 1.0
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ '_CTFontCopyFamilyName',
+               '_CTFontCopyTable',
+               '_CTFontCreateCopyWithAttributes',
+               '_CTFontCreateWithFontDescriptor',
+               '_CTFontDescriptorCreateWithAttributes',
+               '_CTFontDrawGlyphs',
+               '_CTFontGetAdvancesForGlyphs',
+               '_CTFontGetAscent',
+               '_CTFontGetBoundingRectsForGlyphs',
+               '_CTFontGetCapHeight',
+               '_CTFontGetDescent',
+               '_CTFontGetGlyphsForCharacters',
+               '_CTFontGetLeading',
+               '_CTFontGetSize',
+               '_CTFontGetSymbolicTraits',
+               '_CTFontGetUnitsPerEm',
+               '_CTFontGetXHeight',
+               '_CTFontManagerCreateFontDescriptorFromData',
+               '_CTLineGetGlyphCount',
+               '_CTLineGetGlyphRuns',
+               '_CTRunGetAdvances',
+               '_CTRunGetAdvancesPtr',
+               '_CTRunGetGlyphCount',
+               '_CTRunGetGlyphs',
+               '_CTRunGetGlyphsPtr',
+               '_CTRunGetPositions',
+               '_CTRunGetPositionsPtr',
+               '_CTRunGetStatus',
+               '_CTRunGetStringIndices',
+               '_CTRunGetStringIndicesPtr',
+               '_CTTypesetterCreateLine',
+               '_CTTypesetterCreateWithAttributedStringAndOptions',
+               '_kCTFontAttributeName',
+               '_kCTFontFeatureSettingsAttribute',
+               '_kCTFontOpenTypeFeatureTag',
+               '_kCTFontOpenTypeFeatureValue',
+               '_kCTTypesetterOptionForcedEmbeddingLevel' ]
 ...
