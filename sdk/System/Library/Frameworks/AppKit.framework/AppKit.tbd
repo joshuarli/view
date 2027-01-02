@@ -6,7 +6,8 @@ current-version: 2775.20.133
 compatibility-version: 45.0
 exports:
   - targets: [ arm64-macos ]
-    symbols: [ '_NSApplicationLoad',
+    symbols: [ '_NSAccessibilityTextAreaRole',
+               '_NSApplicationLoad',
                '_NSApplicationMain',
                '_NSAvailableWindowDepths',
                '_NSBeep',
